@@ -1,240 +1,156 @@
-import pygame
+"""Pygame UI for the chess game powered by chess_logic."""
+
 import sys
-import copy
+import pygame
 
-pygame.init()
+from chess_logic import (
+    GameState,
+    find_king,
+    get_game_status,
+    get_legal_moves,
+    is_in_check,
+    make_move,
+)
 
+WIDTH, HEIGHT = 640, 688
+BOARD_SIZE = 640
+SQ = BOARD_SIZE // 8
+STATUS_H = HEIGHT - BOARD_SIZE
 
-WIDTH, HEIGHT = 640, 640
-ROWS, COLS = 8, 8
-SQ = WIDTH // 8
-
-WIN = pygame.display.set_mode((WIDTH, HEIGHT))
-pygame.display.set_caption("Ayushman Chess – Full Logic")
-
-
-WHITE = (240, 217, 181)
-BROWN = (181, 136, 99)
-BLUE = (50, 100, 200)
+LIGHT_SQ = (240, 217, 181)
+DARK_SQ = (181, 136, 99)
+LAST_MOVE_COLOR = (205, 210, 106)
+SELECTED_COLOR = (246, 246, 105)
+HINT_COLOR = (50, 100, 200)
+CHECK_COLOR = (220, 60, 60)
+STATUS_BG = (38, 36, 33)
+STATUS_FG = (240, 240, 240)
 BLACK = (0, 0, 0)
-
 
 UNICODE = {
     "wp": "♙", "wr": "♖", "wn": "♘", "wb": "♗", "wq": "♕", "wk": "♔",
     "bp": "♟", "br": "♜", "bn": "♞", "bb": "♝", "bq": "♛", "bk": "♚",
 }
 
-FONT = pygame.font.SysFont("arial", 48)
+
+def board_to_screen(r: int, c: int, flipped: bool):
+    if flipped:
+        return (7 - r) * SQ, (7 - c) * SQ
+    return r * SQ, c * SQ
 
 
-board = [
-    ["br","bn","bb","bq","bk","bb","bn","br"],
-    ["bp","bp","bp","bp","bp","bp","bp","bp"],
-    ["--","--","--","--","--","--","--","--"],
-    ["--","--","--","--","--","--","--","--"],
-    ["--","--","--","--","--","--","--","--"],
-    ["--","--","--","--","--","--","--","--"],
-    ["wp","wp","wp","wp","wp","wp","wp","wp"],
-    ["wr","wn","wb","wq","wk","wb","wn","wr"],
-]
-
-selected = None
-valid_moves = []
+def screen_to_board(mx: int, my: int, flipped: bool):
+    r, c = my // SQ, mx // SQ
+    if not (0 <= r < 8 and 0 <= c < 8):
+        return None
+    if flipped:
+        return 7 - r, 7 - c
+    return r, c
 
 
-def get_moves(r, c):
-    piece = board[r][c]
-    if piece == "--":
-        return []
-    color = piece[0]
-    type = piece[1]
-
-    moves = []
-    inside = lambda x, y: 0 <= x < 8 and 0 <= y < 8
-
-    # Pawn
-    if type == "p":
-        step = -1 if color == "w" else 1
-        nr = r + step
-        if inside(nr, c) and board[nr][c] == "--":
-            moves.append((nr, c))
-        for dc in [-1, 1]:
-            nc = c + dc
-            if inside(nr, nc) and board[nr][nc] != "--" and board[nr][nc][0] != color:
-                moves.append((nr, nc))
-
-    # Rook / Queen
-    if type in "rq":
-        for dr, dc in [(1,0),(-1,0),(0,1),(0,-1)]:
-            x, y = r, c
-            while True:
-                x += dr; y += dc
-                if not inside(x, y): break
-                if board[x][y] == "--":
-                    moves.append((x, y))
-                else:
-                    if board[x][y][0] != color:
-                        moves.append((x, y))
-                    break
-
-    # Bishop / Queen
-    if type in "bq":
-        for dr, dc in [(1,1),(1,-1),(-1,1),(-1,-1)]:
-            x, y = r, c
-            while True:
-                x += dr; y += dc
-                if not inside(x, y): break
-                if board[x][y] == "--":
-                    moves.append((x, y))
-                else:
-                    if board[x][y][0] != color:
-                        moves.append((x, y))
-                    break
-
-    # Knight
-    if type == "n":
-        for dr, dc in [
-            (2,1),(2,-1),(-2,1),(-2,-1),
-            (1,2),(1,-2),(-1,2),(-1,-2)
-        ]:
-            x, y = r+dr, c+dc
-            if inside(x, y) and (board[x][y] == "--" or board[x][y][0] != color):
-                moves.append((x, y))
-
-    # King
-    if type == "k":
-        for dr, dc in [
-            (1,0),(-1,0),(0,1),(0,-1),
-            (1,1),(1,-1),(-1,1),(-1,-1)
-        ]:
-            x, y = r+dr, c+dc
-            if inside(x, y) and (board[x][y] == "--" or board[x][y][0] != color):
-                moves.append((x, y))
-
-    return moves
-
-# ─────────────────────────────────────────────
-# CHECK + LEGAL MOVE LOGIC
-# ─────────────────────────────────────────────
-def find_king(color):
+def draw_board(win, piece_font, status_font, state: GameState, selected, valid_moves, flipped: bool, status: str):
     for r in range(8):
         for c in range(8):
-            if board[r][c] == color + "k":
-                return (r, c)
+            sy, sx = board_to_screen(r, c, flipped)
+            color = LIGHT_SQ if (r + c) % 2 == 0 else DARK_SQ
+            if state.last_move and (r, c) in state.last_move:
+                color = LAST_MOVE_COLOR
+            if selected == (r, c):
+                color = SELECTED_COLOR
+            pygame.draw.rect(win, color, (sx, sy, SQ, SQ))
 
-def square_attacked(r, c, attacker_color):
-    for rr in range(8):
-        for cc in range(8):
-            if board[rr][cc] != "--" and board[rr][cc][0] == attacker_color:
-                if (r, c) in get_moves(rr, cc):
-                    return True
-    return False
+    if is_in_check(state.board, state.turn):
+        kp = find_king(state.board, state.turn)
+        if kp:
+            sy, sx = board_to_screen(kp[0], kp[1], flipped)
+            pygame.draw.rect(win, CHECK_COLOR, (sx, sy, SQ, SQ), 5)
 
-def in_check(color):
-    kr, kc = find_king(color)
-    enemy = "b" if color == "w" else "w"
-    return square_attacked(kr, kc, enemy)
-
-def simulate_move(sr, sc, tr, tc):
-    tmp = copy.deepcopy(board)
-    tmp[tr][tc] = tmp[sr][sc]
-    tmp[sr][sc] = "--"
-    return tmp
-
-def get_legal_moves(r, c):
-    piece = board[r][c]
-    color = piece[0]
-    pseudo = get_moves(r, c)
-    legal = []
-
-    for tr, tc in pseudo:
-        tmp = simulate_move(r, c, tr, tc)
-        saved = copy.deepcopy(board)
-        globals()["board"] = tmp
-
-        if not in_check(color):
-            legal.append((tr, tc))
-
-        globals()["board"] = saved
-
-    return legal
-
-def no_moves(color):
-    for r in range(8):
-        for c in range(8):
-            if board[r][c] != "--" and board[r][c][0] == color:
-                if len(get_legal_moves(r, c)) > 0:
-                    return False
-    return True
-
-def checkmate_or_stalemate(color):
-    if no_moves(color):
-        if in_check(color):
-            return "checkmate"
-        else:
-            return "stalemate"
-    return None
-
-# ─────────────────────────────────────────────
-# DRAW
-# ─────────────────────────────────────────────
-def draw():
-    for r in range(8):
-        for c in range(8):
-            color = WHITE if (r+c) % 2 == 0 else BROWN
-            pygame.draw.rect(WIN, color, (c*SQ, r*SQ, SQ, SQ))
-
-    # Highlight valid moves
     for rr, cc in valid_moves:
-        pygame.draw.rect(WIN, BLUE, (cc*SQ, rr*SQ, SQ, SQ), 4)
+        sy, sx = board_to_screen(rr, cc, flipped)
+        center = (sx + SQ // 2, sy + SQ // 2)
+        if state.board[rr][cc] == "--":
+            pygame.draw.circle(win, HINT_COLOR, center, 10)
+        else:
+            pygame.draw.rect(win, HINT_COLOR, (sx, sy, SQ, SQ), 4)
 
-    # Draw pieces
     for r in range(8):
         for c in range(8):
-            p = board[r][c]
-            if p != "--":
-                text = FONT.render(UNICODE[p], True, BLACK)
-                WIN.blit(text, (c*SQ + 15, r*SQ + 8))
+            piece = state.board[r][c]
+            if piece != "--":
+                sy, sx = board_to_screen(r, c, flipped)
+                text = piece_font.render(UNICODE[piece], True, BLACK)
+                win.blit(text, (sx + 15, sy + 8))
 
+    pygame.draw.rect(win, STATUS_BG, (0, BOARD_SIZE, WIDTH, STATUS_H))
+    turn_label = "White" if state.turn == "w" else "Black"
+    if status == "checkmate":
+        winner = "Black" if state.turn == "w" else "White"
+        msg = f"Checkmate! {winner} wins  |  R: Restart  U: Undo"
+    elif status == "stalemate":
+        msg = "Stalemate! Draw  |  R: Restart  U: Undo"
+    elif status == "check":
+        msg = f"{turn_label} to move (CHECK)  |  U: Undo  F: Flip  R: Restart"
+    else:
+        msg = f"{turn_label} to move  |  U: Undo  F: Flip  R: Restart"
+    label = status_font.render(msg, True, STATUS_FG)
+    win.blit(label, (16, BOARD_SIZE + 14))
     pygame.display.update()
 
-# ─────────────────────────────────────────────
-# GAME LOOP
-# ─────────────────────────────────────────────
-turn = "w"
-running = True
 
-while running:
-    draw()
+def main():
+    pygame.init()
+    win = pygame.display.set_mode((WIDTH, HEIGHT))
+    pygame.display.set_caption("Ayushman Chess – Full Logic")
+    piece_font = pygame.font.SysFont("arial", 48)
+    status_font = pygame.font.SysFont("arial", 18)
 
-    for event in pygame.event.get():
-        if event.type == pygame.QUIT:
-            pygame.quit()
-            sys.exit()
+    state = GameState()
+    selected = None
+    valid_moves = []
+    flipped = False
+    status = get_game_status(state)
+    clock = pygame.time.Clock()
 
-        if event.type == pygame.MOUSEBUTTONDOWN:
-            x, y = pygame.mouse.get_pos()
-            r, c = y // SQ, x // SQ
+    while True:
+        draw_board(win, piece_font, status_font, state, selected, valid_moves, flipped, status)
+        clock.tick(60)
 
-            if selected is None:
-                if board[r][c] != "--" and board[r][c][0] == turn:
-                    selected = (r, c)
-                    valid_moves = get_legal_moves(r, c)
-            else:
-                if (r, c) in valid_moves:
-                    sr, sc = selected
-                    board[r][c] = board[sr][sc]
-                    board[sr][sc] = "--"
-                    turn = "b" if turn == "w" else "w"
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT:
+                pygame.quit()
+                sys.exit()
 
-                    # Checkmate / Stalemate check
-                    result = checkmate_or_stalemate(turn)
-                    if result == "checkmate":
-                        print("CHECKMATE! Winner:", "white" if turn == "b" else "black")
-                        running = False
-                    elif result == "stalemate":
-                        print("STALEMATE!")
-                        running = False
+            if event.type == pygame.KEYDOWN:
+                if event.key == pygame.K_r:
+                    state = GameState()
+                    selected = None
+                    valid_moves = []
+                    status = get_game_status(state)
+                elif event.key in (pygame.K_u, pygame.K_z):
+                    if state.undo():
+                        selected = None
+                        valid_moves = []
+                        status = get_game_status(state)
+                elif event.key == pygame.K_f:
+                    flipped = not flipped
 
-                selected = None
-                valid_moves = []
+            if event.type == pygame.MOUSEBUTTONDOWN and status not in ("checkmate", "stalemate"):
+                pos = screen_to_board(*pygame.mouse.get_pos(), flipped)
+                if pos is None:
+                    continue
+                r, c = pos
+                if selected is None:
+                    piece = state.board[r][c]
+                    if piece != "--" and piece[0] == state.turn:
+                        selected = (r, c)
+                        valid_moves = get_legal_moves(state, r, c)
+                else:
+                    if (r, c) in valid_moves:
+                        make_move(state, selected[0], selected[1], r, c)
+                        status = get_game_status(state)
+                    selected = None
+                    valid_moves = []
+
+
+if __name__ == "__main__":
+    main()
